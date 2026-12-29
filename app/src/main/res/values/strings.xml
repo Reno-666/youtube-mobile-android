@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YT Mobile</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_shorts">Shorts</string>
+    <string name="nav_subscriptions">Subscriptions</string>
+    <string name="nav_library">Library</string>
+
+    <!-- Common Actions -->
+    <string name="action_search">Search</string>
+    <string name="action_voice_search">Voice search</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_clear_all">Clear all</string>
+    <string name="action_share">Share</string>
+    <string name="action_close">Close</string>
+    <string name="action_sign_in">Sign in with Google</string>
+    <string name="action_sign_out">Sign out</string>
+    <string name="action_switch_account">Switch / Add account</string>
+    <string name="action_authorize_youtube">Grant YouTube OAuth access</string>
+
+    <!-- Network Banner -->
+    <string name="network_offline">No internet connection — showing cached &amp; downloaded content</string>
+    <string name="network_metered">Connected via mobile data (4G/5G) — adaptive bitrate active</string>
+    <string name="network_restored">Back online — refreshing content</string>
+
+    <!-- Home & Categories -->
+    <string name="category_all">All</string>
+    <string name="category_for_you">For You</string>
+    <string name="category_trending">Trending</string>
+    <string name="category_open_streams">Media3 4K Direct Streams</string>
+    <string name="category_music">Music</string>
+    <string name="category_gaming">Gaming</string>
+    <string name="category_news">News</string>
+    <string name="category_tech">Science &amp; Tech</string>
+    <string name="category_sports">Sports</string>
+    <string name="api_key_banner_title">Connect YouTube Data API v3</string>
+    <string name="api_key_banner_desc">Configure your YouTube Data API v3 Key &amp; Google OAuth Client ID to unlock live YouTube catalog, subscriptions, likes, and comments. Open Creative Commons 4K DASH/HLS streams are ready to play now on Media3 ExoPlayer.</string>
+    <string name="api_key_banner_cta">Configure API &amp; OAuth</string>
+
+    <!-- Player & Controls -->
+    <string name="player_quality">Quality</string>
+    <string name="player_quality_auto">Auto (Adaptive)</string>
+    <string name="player_speed">Playback speed</string>
+    <string name="player_subtitles">Subtitles / CC</string>
+    <string name="player_subtitles_off">Off</string>
+    <string name="player_audio_track">Audio track</string>
+    <string name="player_lock_screen">Lock player controls</string>
+    <string name="player_unlock_screen">Tap to unlock controls</string>
+    <string name="player_pip">Picture-in-Picture</string>
+    <string name="player_fullscreen">Toggle fullscreen</string>
+    <string name="player_autoplay_next">Autoplay next</string>
+    <string name="player_background_play">Background audio</string>
+    <string name="player_engine_media3">Media3 ExoPlayer (Direct DASH/HLS/MP4)</string>
+    <string name="player_engine_youtube">Official YouTube IFrame Player (ToS Compliant)</string>
+    <string name="player_youtube_policy_note">YouTube videos play via the official YouTube IFrame API. Per Google Terms of Service, raw offline file download and screen-off background playback are disabled for YouTube embeds (use PiP instead).</string>
+
+    <!-- Interactions -->
+    <string name="video_like">Like</string>
+    <string name="video_dislike">Dislike</string>
+    <string name="video_save_watch_later">Watch Later</string>
+    <string name="video_save_playlist">Save to playlist</string>
+    <string name="video_download">Download offline</string>
+    <string name="video_downloaded">Downloaded</string>
+    <string name="video_report">Report</string>
+    <string name="channel_subscribe">Subscribe</string>
+    <string name="channel_subscribed">Subscribed</string>
+    <string name="comments_title">Comments</string>
+    <string name="comments_sort_top">Top</string>
+    <string name="comments_sort_newest">Newest</string>
+    <string name="comments_add_hint">Add a comment…</string>
+    <string name="comments_reply_hint">Write a reply…</string>
+    <string name="comments_send">Post</string>
+    <string name="related_videos_title">Up next &amp; Related</string>
+
+    <!-- Search -->
+    <string name="search_hint">Search videos, Shorts, channels, playlists…</string>
+    <string name="search_type_all">Videos</string>
+    <string name="search_type_shorts">Shorts</string>
+    <string name="search_type_channels">Channels</string>
+    <string name="search_type_playlists">Playlists</string>
+    <string name="search_filter_order">Sort by</string>
+    <string name="search_filter_duration">Duration</string>
+    <string name="search_filter_time">Upload date</string>
+    <string name="search_recent_title">Recent searches</string>
+    <string name="search_voice_unavailable">Voice recognition is not installed on this device</string>
+
+    <!-- Library & Settings -->
+    <string name="library_continue_watching">Continue watching</string>
+    <string name="library_history">Watch history</string>
+    <string name="library_watch_later">Watch Later</string>
+    <string name="library_liked_videos">Liked videos</string>
+    <string name="library_playlists">Your playlists</string>
+    <string name="library_downloads">Legal offline downloads</string>
+    <string name="library_create_playlist">New playlist</string>
+    <string name="library_sync_watch_later">Sync Watch Later to private YouTube playlist</string>
+    <string name="settings_title">Settings &amp; Credentials</string>
+    <string name="settings_theme">Appearance</string>
+    <string name="settings_theme_system">System default</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_dynamic_color">Material You Dynamic Color (Android 12+)</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_api_key_label">YouTube Data API v3 Key (Keystore encrypted)</string>
+    <string name="settings_client_id_label">Google OAuth 2.0 Web Client ID (Keystore encrypted)</string>
+    <string name="settings_region_label">Content region code (e.g. VN, US, JP)</string>
+</resources>

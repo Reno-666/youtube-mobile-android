@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YT Mobile</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_home">Trang chủ</string>
+    <string name="nav_shorts">Shorts</string>
+    <string name="nav_subscriptions">Kênh đăng ký</string>
+    <string name="nav_library">Thư viện</string>
+
+    <!-- Common Actions -->
+    <string name="action_search">Tìm kiếm</string>
+    <string name="action_voice_search">Tìm kiếm bằng giọng nói</string>
+    <string name="action_settings">Cài đặt</string>
+    <string name="action_retry">Thử lại</string>
+    <string name="action_cancel">Hủy</string>
+    <string name="action_save">Lưu</string>
+    <string name="action_delete">Xóa</string>
+    <string name="action_clear_all">Xóa tất cả</string>
+    <string name="action_share">Chia sẻ</string>
+    <string name="action_close">Đóng</string>
+    <string name="action_sign_in">Đăng nhập với Google</string>
+    <string name="action_sign_out">Đăng xuất</string>
+    <string name="action_switch_account">Chuyển đổi / Thêm tài khoản</string>
+    <string name="action_authorize_youtube">Cấp quyền OAuth YouTube</string>
+
+    <!-- Network Banner -->
+    <string name="network_offline">Mất kết nối mạng — đang hiển thị dữ liệu đệm &amp; video đã tải</string>
+    <string name="network_metered">Đang dùng dữ liệu di động (4G/5G) — tự động tối ưu chất lượng</string>
+    <string name="network_restored">Đã kết nối lại mạng — đang làm mới nội dung</string>
+
+    <!-- Home & Categories -->
+    <string name="category_all">Tất cả</string>
+    <string name="category_for_you">Đề xuất</string>
+    <string name="category_trending">Thịnh hành</string>
+    <string name="category_open_streams">Luồng mở Media3 4K</string>
+    <string name="category_music">Âm nhạc</string>
+    <string name="category_gaming">Trò chơi</string>
+    <string name="category_news">Tin tức</string>
+    <string name="category_tech">Khoa học &amp; Công nghệ</string>
+    <string name="category_sports">Thể thao</string>
+    <string name="api_key_banner_title">Kết nối YouTube Data API v3</string>
+    <string name="api_key_banner_desc">Thiết lập YouTube Data API v3 Key &amp; Google OAuth Client ID để truy cập kho video YouTube trực tiếp, kênh đăng ký, lượt thích và bình luận. Các luồng video mở Creative Commons 4K DASH/HLS đã sẵn sàng phát ngay trên Media3 ExoPlayer.</string>
+    <string name="api_key_banner_cta">Thiết lập API &amp; OAuth</string>
+
+    <!-- Player & Controls -->
+    <string name="player_quality">Chất lượng</string>
+    <string name="player_quality_auto">Tự động (Thích ứng)</string>
+    <string name="player_speed">Tốc độ phát</string>
+    <string name="player_subtitles">Phụ đề / CC</string>
+    <string name="player_subtitles_off">Tắt</string>
+    <string name="player_audio_track">Kênh âm thanh</string>
+    <string name="player_lock_screen">Khóa màn hình phát</string>
+    <string name="player_unlock_screen">Chạm để mở khóa điều khiển</string>
+    <string name="player_pip">Hình trong hình (PiP)</string>
+    <string name="player_fullscreen">Toàn màn hình</string>
+    <string name="player_autoplay_next">Tự động phát tiếp theo</string>
+    <string name="player_background_play">Phát nền</string>
+    <string name="player_engine_media3">Media3 ExoPlayer (Luồng trực tiếp DASH/HLS/MP4)</string>
+    <string name="player_engine_youtube">Official YouTube IFrame Player (Chuẩn chính sách)</string>
+    <string name="player_youtube_policy_note">Video YouTube phát qua YouTube IFrame API chính thức. Theo điều khoản Google, tải tệp video thô offline và phát nền khi tắt màn hình không áp dụng cho luồng nhúng YouTube (hỗ trợ PiP).</string>
+
+    <!-- Interactions -->
+    <string name="video_like">Thích</string>
+    <string name="video_dislike">Không thích</string>
+    <string name="video_save_watch_later">Xem sau</string>
+    <string name="video_save_playlist">Lưu vào danh sách phát</string>
+    <string name="video_download">Tải xuống hợp pháp</string>
+    <string name="video_downloaded">Đã tải xuống</string>
+    <string name="video_report">Báo cáo</string>
+    <string name="channel_subscribe">Đăng ký</string>
+    <string name="channel_subscribed">Đã đăng ký</string>
+    <string name="comments_title">Bình luận</string>
+    <string name="comments_sort_top">Hàng đầu</string>
+    <string name="comments_sort_newest">Mới nhất</string>
+    <string name="comments_add_hint">Viết bình luận công khai…</string>
+    <string name="comments_reply_hint">Viết câu trả lời…</string>
+    <string name="comments_send">Gửi</string>
+    <string name="related_videos_title">Tiếp theo &amp; Video liên quan</string>
+
+    <!-- Search -->
+    <string name="search_hint">Tìm video, Shorts, kênh, danh sách phát…</string>
+    <string name="search_type_all">Video</string>
+    <string name="search_type_shorts">Shorts</string>
+    <string name="search_type_channels">Kênh</string>
+    <string name="search_type_playlists">Danh sách phát</string>
+    <string name="search_filter_order">Sắp xếp</string>
+    <string name="search_filter_duration">Thời lượng</string>
+    <string name="search_filter_time">Thời gian đăng</string>
+    <string name="search_recent_title">Lịch sử tìm kiếm</string>
+    <string name="search_voice_unavailable">Thiết bị chưa cài đặt dịch vụ nhận diện giọng nói</string>
+
+    <!-- Library & Settings -->
+    <string name="library_continue_watching">Tiếp tục xem</string>
+    <string name="library_history">Lịch sử xem</string>
+    <string name="library_watch_later">Xem sau (Watch Later)</string>
+    <string name="library_liked_videos">Video đã thích</string>
+    <string name="library_playlists">Danh sách phát cá nhân</string>
+    <string name="library_downloads">Video đã tải xuống</string>
+    <string name="library_create_playlist">Tạo danh sách phát</string>
+    <string name="library_sync_watch_later">Đồng bộ Xem sau lên Playlist riêng tư YouTube</string>
+    <string name="settings_title">Cài đặt &amp; Khóa API</string>
+    <string name="settings_theme">Giao diện</string>
+    <string name="settings_theme_system">Theo hệ thống</string>
+    <string name="settings_theme_light">Chế độ sáng</string>
+    <string name="settings_theme_dark">Chế độ tối</string>
+    <string name="settings_dynamic_color">Màu động Material You (Android 12+)</string>
+    <string name="settings_language">Ngôn ngữ</string>
+    <string name="settings_api_key_label">YouTube Data API v3 Key (Mã hóa Android Keystore)</string>
+    <string name="settings_client_id_label">Google OAuth 2.0 Web Client ID (Mã hóa Android Keystore)</string>
+    <string name="settings_region_label">Mã quốc gia nội dung (VD: VN, US, JP)</string>
+</resources>
