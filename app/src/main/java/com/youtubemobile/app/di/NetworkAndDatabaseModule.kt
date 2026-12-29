@@ -9,6 +9,7 @@ import com.youtubemobile.app.data.auth.GoogleAuthManager
 import com.youtubemobile.app.data.local.AccountDao
 import com.youtubemobile.app.data.local.AppDatabase
 import com.youtubemobile.app.data.local.CachedFeedDao
+import com.youtubemobile.app.data.local.FollowedChannelDao
 import com.youtubemobile.app.data.local.LibraryDao
 import com.youtubemobile.app.data.local.OfflineDownloadDao
 import com.youtubemobile.app.data.local.SearchHistoryDao
@@ -149,6 +150,9 @@ object NetworkAndDatabaseModule {
 
     @Provides
     fun provideCachedFeedDao(db: AppDatabase): CachedFeedDao = db.cachedFeedDao()
+
+    @Provides
+    fun provideFollowedChannelDao(db: AppDatabase): FollowedChannelDao = db.followedChannelDao()
 }
 
 @Module

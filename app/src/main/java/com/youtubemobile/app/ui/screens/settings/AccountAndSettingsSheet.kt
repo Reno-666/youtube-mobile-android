@@ -1,6 +1,8 @@
 package com.youtubemobile.app.ui.screens.settings
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,12 +21,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -47,8 +53,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -84,10 +93,14 @@ class SettingsAndAuthViewModel @Inject constructor(
 
     fun currentApiKey(): String = keystore.getYouTubeApiKey()
     fun currentWebClientId(): String = keystore.getGoogleWebClientId()
+    fun currentClientSecret(): String = keystore.getGoogleClientSecret()
+    fun appPackageName(): String = authManager.getAppPackageName()
+    fun appSigningSha1(): String = authManager.getRuntimeSigningSha1()
 
-    fun saveCredentials(apiKey: String, webClientId: String, regionCode: String) {
+    fun saveCredentials(apiKey: String, clientId: String, clientSecret: String, regionCode: String) {
         keystore.saveYouTubeApiKey(apiKey)
-        keystore.saveGoogleWebClientId(webClientId)
+        keystore.saveGoogleWebClientId(clientId)
+        keystore.saveGoogleClientSecret(clientSecret)
         viewModelScope.launch {
             preferences.setRegionCode(regionCode)
         }
@@ -135,22 +148,28 @@ fun AccountAndSettingsSheet(
 
     val context = LocalContext.current
     val activity = context as? Activity
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+
+    val packageName = remember { viewModel.appPackageName() }
+    val signingSha1 = remember { viewModel.appSigningSha1() }
 
     var apiKeyInput by remember { mutableStateOf(viewModel.currentApiKey()) }
     var clientIdInput by remember { mutableStateOf(viewModel.currentWebClientId()) }
+    var clientSecretInput by remember { mutableStateOf(viewModel.currentClientSecret()) }
     var regionInput by remember(settings.regionCode) { mutableStateOf(settings.regionCode) }
-    var showApiKeyPlain by remember { mutableStateOf(false) }
+    var showSecretsPlain by remember { mutableStateOf(false) }
+    var isSigningIn by remember { mutableStateOf(false) }
     var authStatusMessage by remember { mutableStateOf<String?>(null) }
     var pendingConsentAccount by remember { mutableStateOf<GoogleUserAccount?>(null) }
 
     val consentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { res ->
-        val acc = pendingConsentAccount
-        if (activity != null && acc != null) {
+        if (activity != null) {
             scope.launch {
-                when (val outcome = viewModel.authManager.handleConsentResult(activity, acc, res.data)) {
+                isSigningIn = true
+                when (val outcome = viewModel.authManager.handleConsentResult(activity, pendingConsentAccount, res.data)) {
                     is OAuthFlowOutcome.Authorized -> {
                         authStatusMessage = "Đã đăng nhập và cấp quyền YouTube cho ${outcome.account.email}"
                         onCredentialsUpdated()
@@ -158,6 +177,7 @@ fun AccountAndSettingsSheet(
                     is OAuthFlowOutcome.Error -> authStatusMessage = outcome.message
                     else -> Unit
                 }
+                isSigningIn = false
             }
         }
     }
@@ -232,73 +252,87 @@ fun AccountAndSettingsSheet(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = {
-                        if (activity == null) return@Button
-                        scope.launch {
-                            when (val outcome = viewModel.authManager.signInWithGoogle(activity, addNewAccount = accounts.isNotEmpty())) {
-                                is OAuthFlowOutcome.Authorized -> {
-                                    authStatusMessage = "Đã xác thực tài khoản ${outcome.account.email}"
-                                    onCredentialsUpdated()
-                                }
-                                is OAuthFlowOutcome.NeedsConsentResolution -> {
-                                    pendingConsentAccount = outcome.account
-                                    consentLauncher.launch(
-                                        IntentSenderRequest.Builder(outcome.intentSender).build()
-                                    )
-                                }
-                                is OAuthFlowOutcome.Error -> authStatusMessage = outcome.message
+            // Primary recommended OAuth button: Official System Browser PKCE (works on Xiaomi/HyperOS & all devices with Desktop Client ID — NO SHA-1 needed!)
+            Button(
+                onClick = {
+                    if (activity == null || isSigningIn) return@Button
+                    // Save any edits user typed into fields before launching OAuth
+                    viewModel.saveCredentials(apiKeyInput, clientIdInput, clientSecretInput, regionInput)
+                    scope.launch {
+                        isSigningIn = true
+                        authStatusMessage = "Đang mở trình duyệt Chrome để đăng nhập Google OAuth 2.0…"
+                        when (val outcome = viewModel.authManager.signInViaSystemBrowserPkce(activity)) {
+                            is OAuthFlowOutcome.Authorized -> {
+                                authStatusMessage = "Đăng nhập thành công: ${outcome.account.email}"
+                                onCredentialsUpdated()
                             }
+                            is OAuthFlowOutcome.Error -> authStatusMessage = outcome.message
+                            else -> Unit
                         }
+                        isSigningIn = false
                     }
-                ) {
-                    Icon(Icons.Default.PersonAdd, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        stringResource(
-                            if (accounts.isEmpty()) R.string.action_sign_in else R.string.action_switch_account
-                        )
-                    )
+                },
+                enabled = !isSigningIn,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isSigningIn) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.Language, contentDescription = null)
                 }
+                Spacer(Modifier.width(8.dp))
+                Text("Đăng nhập qua Chrome (OAuth 2.0 PKCE — Không cần SHA-1)")
+            }
 
-                if (activeAccount != null && !activeAccount!!.hasYouTubeScope && activity != null) {
-                    FilledTonalButton(
-                        onClick = {
-                            val acc = activeAccount ?: return@FilledTonalButton
-                            scope.launch {
-                                when (val out = viewModel.authManager.requestYouTubeScopes(activity, acc)) {
-                                    is OAuthFlowOutcome.Authorized -> {
-                                        authStatusMessage = "Đã cấp quyền OAuth YouTube thành công."
-                                        onCredentialsUpdated()
-                                    }
-                                    is OAuthFlowOutcome.NeedsConsentResolution -> {
-                                        pendingConsentAccount = out.account
-                                        consentLauncher.launch(
-                                            IntentSenderRequest.Builder(out.intentSender).build()
-                                        )
-                                    }
-                                    is OAuthFlowOutcome.Error -> authStatusMessage = out.message
-                                }
+            // Secondary button: Google Identity Services (CredentialManager + AuthorizationClient)
+            FilledTonalButton(
+                onClick = {
+                    if (activity == null || isSigningIn) return@FilledTonalButton
+                    viewModel.saveCredentials(apiKeyInput, clientIdInput, clientSecretInput, regionInput)
+                    scope.launch {
+                        isSigningIn = true
+                        when (val outcome = viewModel.authManager.signInWithGoogle(activity, addNewAccount = accounts.isNotEmpty())) {
+                            is OAuthFlowOutcome.Authorized -> {
+                                authStatusMessage = "Đã xác thực tài khoản ${outcome.account.email}"
+                                onCredentialsUpdated()
                             }
+                            is OAuthFlowOutcome.NeedsConsentResolution -> {
+                                pendingConsentAccount = outcome.account
+                                consentLauncher.launch(
+                                    IntentSenderRequest.Builder(outcome.intentSender).build()
+                                )
+                            }
+                            is OAuthFlowOutcome.Error -> authStatusMessage = outcome.message
                         }
-                    ) {
-                        Text(stringResource(R.string.action_authorize_youtube))
+                        isSigningIn = false
                     }
-                }
+                },
+                enabled = !isSigningIn,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.PersonAdd, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Đăng nhập nhanh (Google Identity Services)")
             }
 
             authStatusMessage?.let { msg ->
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
 
             HorizontalDivider()
 
-            // 2. Android Keystore Encrypted API Key & Web Client ID
+            // 2. Android Keystore Encrypted API Key & OAuth Client ID / Secret
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text(
@@ -313,11 +347,11 @@ fun AccountAndSettingsSheet(
                 onValueChange = { apiKeyInput = it },
                 label = { Text(stringResource(R.string.settings_api_key_label)) },
                 singleLine = true,
-                visualTransformation = if (showApiKeyPlain) VisualTransformation.None else PasswordVisualTransformation(),
+                visualTransformation = if (showSecretsPlain) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
-                    IconButton(onClick = { showApiKeyPlain = !showApiKeyPlain }) {
+                    IconButton(onClick = { showSecretsPlain = !showSecretsPlain }) {
                         Icon(
-                            if (showApiKeyPlain) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            if (showSecretsPlain) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                             contentDescription = "Toggle key visibility"
                         )
                     }
@@ -328,8 +362,17 @@ fun AccountAndSettingsSheet(
             OutlinedTextField(
                 value = clientIdInput,
                 onValueChange = { clientIdInput = it },
-                label = { Text(stringResource(R.string.settings_client_id_label)) },
+                label = { Text("Google OAuth Client ID (Desktop app hoặc Web app)") },
                 singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = clientSecretInput,
+                onValueChange = { clientSecretInput = it },
+                label = { Text("OAuth Client Secret (chỉ dùng cho Desktop Client PKCE)") },
+                singleLine = true,
+                visualTransformation = if (showSecretsPlain) VisualTransformation.None else PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -344,15 +387,74 @@ fun AccountAndSettingsSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = {
-                        viewModel.saveCredentials(apiKeyInput, clientIdInput, regionInput)
-                        authStatusMessage = "Đã mã hóa và lưu cấu hình vào Android Keystore."
+                        viewModel.saveCredentials(apiKeyInput, clientIdInput, clientSecretInput, regionInput)
+                        authStatusMessage = "Đã mã hóa và lưu vào Android Keystore — tự động tải lại dữ liệu!"
                         onCredentialsUpdated()
                     }
                 ) {
                     Text(stringResource(R.string.action_save))
                 }
-                OutlinedButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.action_close))
+                OutlinedButton(
+                    onClick = {
+                        val url = Uri.parse("https://console.cloud.google.com/apis/credentials")
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url)) }
+                    }
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Mở Google Cloud")
+                }
+            }
+
+            // Live Runtime Package Name & SHA-1 Copy Card (eliminates guesswork when registering Android OAuth Client!)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Thông tin chữ ký APK thực tế (dành cho Google Cloud Console):",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Package: $packageName",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(packageName))
+                                authStatusMessage = "Đã sao chép Package Name: $packageName"
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Package Name", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "SHA-1: $signingSha1",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(signingSha1))
+                                authStatusMessage = "Đã sao chép mã SHA-1."
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy SHA-1", modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
             }
 

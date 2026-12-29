@@ -64,6 +64,7 @@ import com.youtubemobile.app.R
 import com.youtubemobile.app.data.auth.GoogleAuthManager
 import com.youtubemobile.app.data.local.AppPreferencesDataStore
 import com.youtubemobile.app.data.network.NetworkConnectivityObserver
+import com.youtubemobile.app.data.security.KeystoreCryptoManager
 import com.youtubemobile.app.domain.model.GoogleUserAccount
 import com.youtubemobile.app.domain.model.VideoCategoryItem
 import com.youtubemobile.app.domain.model.VideoItem
@@ -76,6 +77,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -104,6 +106,7 @@ class HomeViewModel @Inject constructor(
     private val repository: YouTubeRepository,
     private val preferences: AppPreferencesDataStore,
     private val connectivityObserver: NetworkConnectivityObserver,
+    private val keystore: KeystoreCryptoManager,
     authManager: GoogleAuthManager
 ) : ViewModel() {
 
@@ -115,9 +118,10 @@ class HomeViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            preferences.settingsFlow
-                .map { it.regionCode to it.language.tag }
-                .distinctUntilChanged()
+            combine(
+                preferences.settingsFlow.map { it.regionCode to it.language.tag }.distinctUntilChanged(),
+                keystore.credentialsVersion
+            ) { pair, _ -> pair }
                 .collectLatest { (region, langTag) ->
                     _uiState.update { it.copy(regionCode = region, languageTag = langTag) }
                     loadCategoriesAndFeed(forceRefresh = false)
@@ -334,43 +338,43 @@ fun HomeScreen(
                 contentPadding = PaddingValues(bottom = 96.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                // Helpful onboarding card when YouTube Data API v3 Key is not yet configured
+                // Compact onboarding strip when YouTube Data API v3 Key is not yet configured (live RSS + Media3 already active!)
                 if (!state.apiConfigured) {
                     item(key = "api_onboarding_card") {
                         Card(
+                            onClick = onOpenAccountSettings,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                             )
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Key,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+                                Icon(
+                                    Icons.Default.Key,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = stringResource(R.string.api_key_banner_title),
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold
                                     )
-                                }
-                                Text(
-                                    text = stringResource(R.string.api_key_banner_desc),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Button(onClick = onOpenAccountSettings) {
-                                    Text(stringResource(R.string.api_key_banner_cta))
+                                    Text(
+                                        text = "Đang phát nguồn YouTube RSS chính thức + Media3 4K. Chạm để thêm API Key / OAuth.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2
+                                    )
                                 }
                             }
                         }

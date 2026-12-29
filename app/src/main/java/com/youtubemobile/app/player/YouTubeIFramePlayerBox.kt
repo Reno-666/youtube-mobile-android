@@ -5,9 +5,11 @@ import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
@@ -55,6 +57,7 @@ class YouTubeIFrameCommandHandle {
 
     fun loadVideo(videoId: String, startSeconds: Float = 0f) {
         val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+        if (safeId == currentLoadedVideoId && isReady) return
         currentLoadedVideoId = safeId
         if (isReady) {
             eval("if(window.ytPlayer && window.ytPlayer.loadVideoById){ window.ytPlayer.loadVideoById('$safeId', $startSeconds); }")
@@ -102,8 +105,11 @@ class YouTubeIFrameCommandHandle {
 
 /**
  * Isolated Official YouTube IFrame Player API surface (100% Google/YouTube ToS compliant).
- * Used ONLY for rendering the video frame of YouTube video IDs; all app chrome, controls,
- * gestures, comments, and navigation remain 100% native Jetpack Compose.
+ * Complies with Google's Required Minimum Functionality (including Error 153 fix):
+ * - Identifies app via HTTPS Referer baseUrl (`https://<packageName>`).
+ * - Sets `<meta name="referrer" content="strict-origin-when-cross-origin" />`.
+ * - Enables third-party cookies required by YouTube embedded player.
+ * - Never overlays visual elements on top of YouTube player controls.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -139,28 +145,37 @@ fun YouTubeIFramePlayerBox(
     DisposableEffect(Unit) {
         onDispose {
             commandHandle.pause()
+            commandHandle.isReady = false
+            commandHandle.webView?.destroy()
+            commandHandle.webView = null
         }
     }
 
     AndroidView(
         modifier = modifier,
         factory = { context ->
+            val appIdentityOrigin = "https://${context.packageName.lowercase()}"
             WebView(context).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
                 setBackgroundColor(Color.BLACK)
-                // Touch gestures are handled by our native Compose overlay so left/right swipe
-                // brightness/volume, double-tap 10s seek, and screen lock work uniformly!
-                isFocusable = false
-                isClickable = false
+                isFocusable = true
+                isClickable = true
+
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     mediaPlaybackRequiresUserGesture = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     allowFileAccess = false
                     allowContentAccess = false
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
                 }
                 webChromeClient = WebChromeClient()
                 webViewClient = object : WebViewClient() {
@@ -168,16 +183,17 @@ fun YouTubeIFramePlayerBox(
                         view: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
-                        // Prevent navigating outside the embedded official player frame
-                        return true
+                        val host = request?.url?.host?.lowercase().orEmpty()
+                        // Allow internal YouTube embed frames; block navigating the WebView away
+                        return !host.endsWith("youtube.com") && !host.endsWith("youtube-nocookie.com")
                     }
                 }
                 addJavascriptInterface(bridge, "AndroidYTBridge")
 
                 val startSec = (startPositionMs / 1000).toInt().coerceAtLeast(0)
-                val html = buildOfficialIFrameHtml(cleanId, startSec)
+                val html = buildOfficialIFrameHtml(cleanId, startSec, appIdentityOrigin)
                 loadDataWithBaseURL(
-                    "https://www.youtube.com",
+                    appIdentityOrigin,
                     html,
                     "text/html",
                     "UTF-8",
@@ -189,14 +205,20 @@ fun YouTubeIFramePlayerBox(
     )
 }
 
-private fun buildOfficialIFrameHtml(initialVideoId: String, startSeconds: Int): String = """
+private fun buildOfficialIFrameHtml(
+    initialVideoId: String,
+    startSeconds: Int,
+    appOrigin: String
+): String = """
 <!DOCTYPE html>
 <html>
 <head>
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="referrer" content="strict-origin-when-cross-origin" />
 <style>
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-  #player { width: 100%; height: 100%; pointer-events: none; }
+  #player, iframe { width: 100%; height: 100%; border: 0; display: block; }
 </style>
 </head>
 <body>
@@ -211,14 +233,15 @@ private fun buildOfficialIFrameHtml(initialVideoId: String, startSeconds: Int): 
       videoId: '$initialVideoId',
       playerVars: {
         'autoplay': 1,
-        'controls': 0,
+        'controls': 1,
         'playsinline': 1,
         'rel': 0,
-        'modestbranding': 1,
+        'fs': 0,
+        'enablejsapi': 1,
         'iv_load_policy': 3,
-        'cc_load_policy': 0,
         'start': $startSeconds,
-        'origin': 'https://www.youtube.com'
+        'origin': '$appOrigin',
+        'widget_referrer': '$appOrigin'
       },
       events: {
         'onReady': function(e) {

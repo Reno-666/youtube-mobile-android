@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,12 +20,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Subscriptions
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -38,7 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -49,6 +52,7 @@ import coil.compose.AsyncImage
 import com.youtubemobile.app.R
 import com.youtubemobile.app.data.auth.GoogleAuthManager
 import com.youtubemobile.app.data.local.AppPreferencesDataStore
+import com.youtubemobile.app.data.security.KeystoreCryptoManager
 import com.youtubemobile.app.domain.model.ChannelInfo
 import com.youtubemobile.app.domain.model.VideoItem
 import com.youtubemobile.app.domain.repository.YouTubeRepository
@@ -60,13 +64,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class SubscriptionsUiState(
     val isSignedInWithScope: Boolean = false,
-    val isLoading: Boolean = false,
+    val isLoading: Boolean = true,
     val channels: List<ChannelInfo> = emptyList(),
     val recentVideos: List<VideoItem> = emptyList(),
     val errorMessage: String? = null,
@@ -79,7 +84,8 @@ data class SubscriptionsUiState(
 class SubscriptionsViewModel @Inject constructor(
     private val repository: YouTubeRepository,
     private val authManager: GoogleAuthManager,
-    private val preferences: AppPreferencesDataStore
+    private val preferences: AppPreferencesDataStore,
+    private val keystore: KeystoreCryptoManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SubscriptionsUiState())
@@ -92,15 +98,12 @@ class SubscriptionsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            authManager.activeAccountFlow.collectLatest { acc ->
-                val authorized = acc?.hasYouTubeScope == true
-                _uiState.update { it.copy(isSignedInWithScope = authorized) }
-                if (authorized) {
+            combine(authManager.activeAccountFlow, keystore.credentialsVersion) { acc, _ -> acc }
+                .collectLatest { acc ->
+                    val authorized = acc?.hasYouTubeScope == true
+                    _uiState.update { it.copy(isSignedInWithScope = authorized) }
                     reload()
-                } else {
-                    _uiState.update { it.copy(channels = emptyList(), recentVideos = emptyList()) }
                 }
-            }
         }
     }
 
@@ -171,45 +174,15 @@ fun SubscriptionsScreen(
                     text = stringResource(R.string.nav_subscriptions),
                     fontWeight = FontWeight.Bold
                 )
+            },
+            actions = {
+                IconButton(onClick = viewModel::reload, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_retry))
+                }
             }
         )
 
-        if (!state.isSignedInWithScope) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Subscriptions,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(56.dp)
-                    )
-                    Text(
-                        text = "Đồng bộ kênh đăng ký từ tài khoản Google của bạn",
-                        style = MaterialTheme.typography.titleMedium,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "Đăng nhập bằng Google OAuth 2.0 (quyền youtube.readonly) để theo dõi danh sách kênh và video mới nhất.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Button(onClick = onOpenAccountSignIn) {
-                        Icon(Icons.Default.AccountCircle, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.action_sign_in))
-                    }
-                }
-            }
-        } else if (state.isLoading) {
+        if (state.isLoading && state.recentVideos.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
@@ -218,6 +191,39 @@ fun SubscriptionsScreen(
                 contentPadding = PaddingValues(bottom = 96.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
+                if (!state.isSignedInWithScope) {
+                    item(key = "subs_sync_banner") {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Đang xem các kênh theo dõi cục bộ. Đăng nhập Google để đồng bộ kênh từ tài khoản YouTube.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AssistChip(
+                                    onClick = onOpenAccountSignIn,
+                                    leadingIcon = { Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Đồng bộ") }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (state.channels.isNotEmpty()) {
                     item(key = "sub_avatar_row") {
                         LazyRow(
@@ -228,18 +234,35 @@ fun SubscriptionsScreen(
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .width(68.dp)
+                                        .width(72.dp)
                                         .clickable { viewModel.inspectChannel(ch.id) }
                                 ) {
-                                    AsyncImage(
-                                        model = ch.avatarUrl,
-                                        contentDescription = ch.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    )
+                                    if (ch.avatarUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = ch.avatarUrl,
+                                            contentDescription = ch.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = ch.title.take(1).uppercase(),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = ch.title,
@@ -266,7 +289,6 @@ fun SubscriptionsScreen(
         }
     }
 
-    // Channel Detail Modal Sheet (accessible from anywhere in the app!)
     state.inspectedChannel?.let { channel ->
         ModalBottomSheet(onDismissRequest = viewModel::dismissInspectedChannel) {
             Column(

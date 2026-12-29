@@ -98,6 +98,31 @@ data class CachedFeedEntity(
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "followed_channels", primaryKeys = ["accountKey", "channelId"])
+data class FollowedChannelEntity(
+    val accountKey: String,
+    val channelId: String,
+    val title: String,
+    val avatarUrl: String,
+    val handle: String = "",
+    val followedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface FollowedChannelDao {
+    @Query("SELECT * FROM followed_channels WHERE accountKey = :accountKey ORDER BY followedAtEpochMs DESC")
+    suspend fun getFollowedChannels(accountKey: String): List<FollowedChannelEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM followed_channels WHERE accountKey = :accountKey AND channelId = :channelId)")
+    suspend fun isFollowed(accountKey: String, channelId: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChannel(channel: FollowedChannelEntity)
+
+    @Query("DELETE FROM followed_channels WHERE accountKey = :accountKey AND channelId = :channelId")
+    suspend fun unfollowChannel(accountKey: String, channelId: String)
+}
+
 @Dao
 interface AccountDao {
     @Query("SELECT * FROM accounts ORDER BY lastUsedEpochMs DESC")
@@ -223,9 +248,10 @@ interface CachedFeedDao {
         LocalPlaylistEntity::class,
         SearchHistoryEntity::class,
         OfflineDownloadEntity::class,
-        CachedFeedEntity::class
+        CachedFeedEntity::class,
+        FollowedChannelEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -235,6 +261,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun searchHistoryDao(): SearchHistoryDao
     abstract fun offlineDownloadDao(): OfflineDownloadDao
     abstract fun cachedFeedDao(): CachedFeedDao
+    abstract fun followedChannelDao(): FollowedChannelDao
 
     companion object {
         const val WATCH_LATER_COLLECTION = "WATCH_LATER"

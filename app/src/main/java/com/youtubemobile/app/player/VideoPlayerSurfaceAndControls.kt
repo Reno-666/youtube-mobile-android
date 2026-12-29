@@ -146,130 +146,135 @@ fun DualEngineVideoStage(
         }
     }
 
-    val containerModifier = if (playerState.isFullscreen || playerState.isInPipMode) {
-        modifier
-            .fillMaxSize()
-            .background(Color.Black)
-    } else {
-        modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f)
-            .background(Color.Black)
-    }
+    val isDirectMedia3 = video.sourceType == PlaybackSourceType.DIRECT_MEDIA3
 
-    Box(modifier = containerModifier) {
-        // 1. Underlying Video Surface (Media3 ExoPlayer OR Official YouTube IFrame API)
-        if (video.sourceType == PlaybackSourceType.DIRECT_MEDIA3) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        keepScreenOn = true
-                        player = controller.media3Manager.exoPlayer
-                    }
-                },
-                update = { view ->
-                    if (view.player !== controller.media3Manager.exoPlayer) {
-                        view.player = controller.media3Manager.exoPlayer
-                    }
-                }
-            )
+    Column(
+        modifier = if (playerState.isFullscreen || playerState.isInPipMode) {
+            modifier.fillMaxSize().background(Color.Black)
         } else {
-            YouTubeIFramePlayerBox(
-                videoId = video.id,
-                startPositionMs = video.resumePositionMs,
-                commandHandle = controller.iframeHandle,
-                onReady = {
-                    controller.iframeHandle.setPlaybackRate(playerState.playbackSpeed)
-                },
-                onStateChange = controller::onYouTubeIFrameStateChange,
-                onTimeUpdate = controller::onYouTubeIFrameTime,
-                onError = controller::onYouTubeIFrameError,
-                modifier = Modifier.fillMaxSize()
-            )
+            modifier.fillMaxWidth().background(Color.Black)
+        }
+    ) {
+        val stageModifier = if (playerState.isFullscreen || playerState.isInPipMode) {
+            Modifier.fillMaxWidth().weight(1f).background(Color.Black)
+        } else {
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)
         }
 
-        // 2. Gesture Layer: Single-tap toggle, Double-tap +-10s seek, Left-swipe Brightness, Right-swipe Volume
-        if (!playerState.isInPipMode) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(playerState.isControlsLocked) {
-                        detectTapGestures(
-                            onTap = { controlsVisible = !controlsVisible },
-                            onDoubleTap = { offset ->
-                                if (playerState.isControlsLocked) return@detectTapGestures
-                                val width = size.width.toFloat().coerceAtLeast(1f)
-                                when {
-                                    offset.x < width * 0.38f -> {
-                                        controller.seekByDelta(-10_000L)
-                                        seekFeedbackText = "-10s"
-                                    }
-                                    offset.x > width * 0.62f -> {
-                                        controller.seekByDelta(10_000L)
-                                        seekFeedbackText = "+10s"
-                                    }
-                                    else -> controller.togglePlayPause()
-                                }
-                            }
-                        )
+        Box(modifier = stageModifier) {
+            // 1. Underlying Video Surface (Media3 ExoPlayer OR Official YouTube IFrame API)
+            if (isDirectMedia3) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            keepScreenOn = true
+                            player = controller.media3Manager.exoPlayer
+                        }
+                    },
+                    update = { view ->
+                        if (view.player !== controller.media3Manager.exoPlayer) {
+                            view.player = controller.media3Manager.exoPlayer
+                        }
                     }
-                    .pointerInput(playerState.isControlsLocked) {
-                        var startX = 0f
-                        var accumBrightness = -1f
-                        var accumVolumeFloat = -1f
-                        detectVerticalDragGestures(
-                            onDragStart = { offset ->
-                                startX = offset.x
-                                val winBrightness = activity?.window?.attributes?.screenBrightness ?: -1f
-                                accumBrightness = if (winBrightness in 0f..1f) winBrightness else 0.5f
-                                val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                accumVolumeFloat = curVol.toFloat() / maxVol.toFloat()
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                if (playerState.isControlsLocked) return@detectVerticalDragGestures
-                                change.consume()
-                                val height = size.height.toFloat().coerceAtLeast(1f)
-                                val deltaFraction = (-dragAmount / (height * 0.75f))
-                                val isLeftSide = startX < (size.width * 0.5f)
+                )
+            } else {
+                // YouTube IFrame remains unobstructed so tapping/controls & Google Required Minimum Functionality work cleanly
+                YouTubeIFramePlayerBox(
+                    videoId = video.id,
+                    startPositionMs = video.resumePositionMs,
+                    commandHandle = controller.iframeHandle,
+                    onReady = {
+                        controller.iframeHandle.setPlaybackRate(playerState.playbackSpeed)
+                    },
+                    onStateChange = controller::onYouTubeIFrameStateChange,
+                    onTimeUpdate = controller::onYouTubeIFrameTime,
+                    onError = controller::onYouTubeIFrameError,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
-                                if (isLeftSide && activity != null) {
-                                    accumBrightness = (accumBrightness + deltaFraction).coerceIn(0.03f, 1.0f)
-                                    val lp = activity.window.attributes
-                                    lp.screenBrightness = accumBrightness
-                                    activity.window.attributes = lp
-                                    isBrightnessHud = true
-                                    gestureHudPercent = accumBrightness
-                                    gestureHudLabel = "${(accumBrightness * 100).toInt()}%"
-                                } else {
+            // 2. Gesture Layer for Media3 ExoPlayer: Single-tap toggle, Double-tap +-10s seek, Left-swipe Brightness, Right-swipe Volume
+            if (isDirectMedia3 && !playerState.isInPipMode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(playerState.isControlsLocked) {
+                            detectTapGestures(
+                                onTap = { controlsVisible = !controlsVisible },
+                                onDoubleTap = { offset ->
+                                    if (playerState.isControlsLocked) return@detectTapGestures
+                                    val width = size.width.toFloat().coerceAtLeast(1f)
+                                    when {
+                                        offset.x < width * 0.38f -> {
+                                            controller.seekByDelta(-10_000L)
+                                            seekFeedbackText = "-10s"
+                                        }
+                                        offset.x > width * 0.62f -> {
+                                            controller.seekByDelta(10_000L)
+                                            seekFeedbackText = "+10s"
+                                        }
+                                        else -> controller.togglePlayPause()
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(playerState.isControlsLocked) {
+                            var startX = 0f
+                            var accumBrightness = -1f
+                            var accumVolumeFloat = -1f
+                            detectVerticalDragGestures(
+                                onDragStart = { offset ->
+                                    startX = offset.x
+                                    val winBrightness = activity?.window?.attributes?.screenBrightness ?: -1f
+                                    accumBrightness = if (winBrightness in 0f..1f) winBrightness else 0.5f
+                                    val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                                     val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                    accumVolumeFloat = (accumVolumeFloat + deltaFraction).coerceIn(0f, 1f)
-                                    val targetVol = (accumVolumeFloat * maxVol).toInt().coerceIn(0, maxVol)
-                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                                    isBrightnessHud = false
-                                    gestureHudPercent = accumVolumeFloat
-                                    gestureHudLabel = "${(accumVolumeFloat * 100).toInt()}%"
-                                }
-                            }
-                        )
-                    }
-            )
-        }
+                                    accumVolumeFloat = curVol.toFloat() / maxVol.toFloat()
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    if (playerState.isControlsLocked) return@detectVerticalDragGestures
+                                    change.consume()
+                                    val height = size.height.toFloat().coerceAtLeast(1f)
+                                    val deltaFraction = (-dragAmount / (height * 0.75f))
+                                    val isLeftSide = startX < (size.width * 0.5f)
 
-        // 3. Buffering Spinner
-        if (playerState.isBuffering && playerState.playerErrorMessage == null) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
+                                    if (isLeftSide && activity != null) {
+                                        accumBrightness = (accumBrightness + deltaFraction).coerceIn(0.03f, 1.0f)
+                                        val lp = activity.window.attributes
+                                        lp.screenBrightness = accumBrightness
+                                        activity.window.attributes = lp
+                                        isBrightnessHud = true
+                                        gestureHudPercent = accumBrightness
+                                        gestureHudLabel = "${(accumBrightness * 100).toInt()}%"
+                                    } else {
+                                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        accumVolumeFloat = (accumVolumeFloat + deltaFraction).coerceIn(0f, 1f)
+                                        val targetVol = (accumVolumeFloat * maxVol).toInt().coerceIn(0, maxVol)
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                        isBrightnessHud = false
+                                        gestureHudPercent = accumVolumeFloat
+                                        gestureHudLabel = "${(accumVolumeFloat * 100).toInt()}%"
+                                    }
+                                }
+                            )
+                        }
+                )
+            }
+
+            // 3. Buffering Spinner (Media3 only; YouTube IFrame shows its own spinner without obscuring controls)
+            if (isDirectMedia3 && playerState.isBuffering && playerState.playerErrorMessage == null) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
 
         // 4. Error Banner with immediate Retry
         playerState.playerErrorMessage?.let { errMsg ->
@@ -302,7 +307,7 @@ fun DualEngineVideoStage(
         }
 
         // 5. Double-Tap +-10s Seek Pill Feedback
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = seekFeedbackText != null,
             enter = fadeIn(),
             exit = fadeOut(),
@@ -323,7 +328,7 @@ fun DualEngineVideoStage(
         }
 
         // 6. Brightness / Volume Swipe HUD
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = gestureHudLabel != null,
             enter = fadeIn(),
             exit = fadeOut(),
@@ -366,7 +371,7 @@ fun DualEngineVideoStage(
 
         // 7. Locked Screen Pill (prevents accidental touch while watching)
         if (!playerState.isInPipMode && playerState.isControlsLocked) {
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = controlsVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
@@ -397,9 +402,9 @@ fun DualEngineVideoStage(
             }
         }
 
-        // 8. Full Native Transport & Cutout-Safe Overlay Controls
-        if (!playerState.isInPipMode && !playerState.isControlsLocked) {
-            AnimatedVisibility(
+        // 8. Full Native Transport & Cutout-Safe Overlay Controls (Media3 ExoPlayer)
+        if (isDirectMedia3 && !playerState.isInPipMode && !playerState.isControlsLocked) {
+            androidx.compose.animation.AnimatedVisibility(
                 visible = controlsVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
@@ -452,11 +457,7 @@ fun DualEngineVideoStage(
                             color = Color.White.copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = if (video.sourceType == PlaybackSourceType.DIRECT_MEDIA3) {
-                                    "Media3 • ${playerState.selectedQuality.label}"
-                                } else {
-                                    "YouTube IFrame • ${playerState.playbackSpeed}x"
-                                },
+                                text = "Media3 • ${playerState.selectedQuality.label}",
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -614,7 +615,81 @@ fun DualEngineVideoStage(
                 }
             }
         }
-    }
+        } // End Box(stageModifier)
+
+        // Non-obscuring native quick-control toolbar directly beneath Official YouTube IFrame Player
+        if (!isDirectMedia3 && !playerState.isInPipMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (playerState.isFullscreen) controller.setFullscreen(false)
+                            else controller.setMinimized(true)
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = stringResource(R.string.action_close))
+                    }
+                    IconButton(
+                        onClick = { controller.seekByDelta(-10_000L) },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(Icons.Default.Replay10, contentDescription = "Rewind 10s")
+                    }
+                    IconButton(
+                        onClick = controller::togglePlayPause,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (playerState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (playerState.isPlaying) "Pause" else "Play"
+                        )
+                    }
+                    IconButton(
+                        onClick = { controller.seekByDelta(10_000L) },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(Icons.Default.Forward10, contentDescription = "Forward 10s")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "${playerState.playbackSpeed}x",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    IconButton(
+                        onClick = { showSettingsSheet = true },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
+                    }
+                    IconButton(
+                        onClick = onEnterPip,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(Icons.Default.PictureInPictureAlt, contentDescription = stringResource(R.string.player_pip))
+                    }
+                    IconButton(
+                        onClick = { controller.setFullscreen(!playerState.isFullscreen) },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (playerState.isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = stringResource(R.string.player_fullscreen)
+                        )
+                    }
+                }
+            }
+        }
+    } // End Column
 
     // 9. Player Settings Bottom Sheet: Quality (144p-2160p + Auto), Speed (0.25x-2x), Subtitles, Audio Track
     if (showSettingsSheet) {

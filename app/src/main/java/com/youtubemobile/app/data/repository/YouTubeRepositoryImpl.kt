@@ -7,6 +7,8 @@ import com.youtubemobile.app.data.catalog.OpenStreamsCatalog
 import com.youtubemobile.app.data.local.AppDatabase
 import com.youtubemobile.app.data.local.CachedFeedDao
 import com.youtubemobile.app.data.local.CachedFeedEntity
+import com.youtubemobile.app.data.local.FollowedChannelDao
+import com.youtubemobile.app.data.local.FollowedChannelEntity
 import com.youtubemobile.app.data.local.LegalOfflineDownloadManager
 import com.youtubemobile.app.data.local.LibraryDao
 import com.youtubemobile.app.data.local.LocalPlaylistEntity
@@ -20,6 +22,7 @@ import com.youtubemobile.app.data.local.WatchHistoryEntity
 import com.youtubemobile.app.data.network.NetworkConnectivityObserver
 import com.youtubemobile.app.data.network.NetworkErrorClassifier
 import com.youtubemobile.app.data.remote.YouTubeApiService
+import com.youtubemobile.app.data.remote.YouTubePublicRssDataSource
 import com.youtubemobile.app.data.remote.dto.ChannelDto
 import com.youtubemobile.app.data.remote.dto.CommentDto
 import com.youtubemobile.app.data.remote.dto.CommentReplyInsertRequest
@@ -49,7 +52,6 @@ import com.youtubemobile.app.domain.model.PagedResult
 import com.youtubemobile.app.domain.model.PlaybackSourceType
 import com.youtubemobile.app.domain.model.PlaylistInfo
 import com.youtubemobile.app.domain.model.SearchContentType
-import com.youtubemobile.app.domain.model.SearchDurationFilter
 import com.youtubemobile.app.domain.model.SearchFilters
 import com.youtubemobile.app.domain.model.SearchResultsBundle
 import com.youtubemobile.app.domain.model.VideoCategoryItem
@@ -58,6 +60,9 @@ import com.youtubemobile.app.domain.model.VideoRating
 import com.youtubemobile.app.domain.repository.YouTubeRepository
 import com.youtubemobile.app.domain.util.FormatUtils
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -75,6 +80,7 @@ class ApiCallException(val userFriendlyMessage: String, cause: Throwable? = null
 @OptIn(ExperimentalCoroutinesApi::class)
 class YouTubeRepositoryImpl @Inject constructor(
     private val api: YouTubeApiService,
+    private val publicRss: YouTubePublicRssDataSource,
     private val authManager: GoogleAuthManager,
     private val keystore: KeystoreCryptoManager,
     private val connectivityObserver: NetworkConnectivityObserver,
@@ -83,6 +89,7 @@ class YouTubeRepositoryImpl @Inject constructor(
     private val searchHistoryDao: SearchHistoryDao,
     private val offlineDownloadDao: OfflineDownloadDao,
     private val cachedFeedDao: CachedFeedDao,
+    private val followedChannelDao: FollowedChannelDao,
     private val downloadManager: LegalOfflineDownloadManager,
     private val gson: Gson
 ) : YouTubeRepository {
@@ -90,9 +97,9 @@ class YouTubeRepositoryImpl @Inject constructor(
     private val discoveredVocabulary = ConcurrentHashMap.newKeySet<String>().apply {
         addAll(
             listOf(
-                "Android Jetpack Compose", "Media3 ExoPlayer 4K", "Blender Open Movie",
-                "Âm nhạc Việt Nam", "Công nghệ AI 2026", "Tin tức mới nhất",
-                "Lập trình Kotlin", "Gaming Highlights", "Lo-fi Chill Beats", "Khoa học vũ trụ"
+                "VTV24", "Vật Vờ Studio", "Android Developers", "Google for Developers",
+                "Marques Brownlee", "Linus Tech Tips", "Lofi Girl", "TED",
+                "Big Buck Bunny 4K", "Angel One DASH", "Sintel", "Media3 ExoPlayer"
             )
         )
     }
@@ -121,16 +128,38 @@ class YouTubeRepositoryImpl @Inject constructor(
         }
 
         val cacheKey = "home_${regionCode}_${categoryId ?: "all"}_$personalized"
-        if (!hasApiOrOAuth()) {
-            val openItems = enrichWithOfflineFiles(OpenStreamsCatalog.featuredOpenStreams.filter { !it.isShort })
-            return Result.success(PagedResult(items = openItems, nextPageToken = null, fromCache = false))
+
+        // Mode 1: Official Keyless Live YouTube RSS + Open Media3 4K Direct Streams (works immediately with zero API key!)
+        if (!hasApiOrOAuth() || categoryId?.startsWith("rss_") == true) {
+            return runCatching {
+                val liveYoutube = publicRss.fetchLivePublicFeed(categoryId)
+                val openDirect = if (categoryId.isNullOrBlank()) {
+                    enrichWithOfflineFiles(OpenStreamsCatalog.featuredOpenStreams.filter { !it.isShort })
+                } else emptyList()
+                val combined = (openDirect.take(2) + liveYoutube + openDirect.drop(2)).distinctBy { it.id }
+                if (combined.isNotEmpty()) {
+                    recordVocabulary(combined)
+                    saveFeedCache(cacheKey, combined)
+                    PagedResult(items = combined, nextPageToken = null, fromCache = false)
+                } else {
+                    val cached = loadFeedCache(cacheKey)
+                    if (!cached.isNullOrEmpty()) {
+                        PagedResult(items = cached, fromCache = true)
+                    } else {
+                        PagedResult(items = enrichWithOfflineFiles(OpenStreamsCatalog.featuredOpenStreams.filter { !it.isShort }))
+                    }
+                }
+            }.recoverCatching {
+                val cached = loadFeedCache(cacheKey)
+                if (!cached.isNullOrEmpty()) PagedResult(items = cached, fromCache = true)
+                else PagedResult(items = enrichWithOfflineFiles(OpenStreamsCatalog.featuredOpenStreams.filter { !it.isShort }))
+            }
         }
 
+        // Mode 2: Full YouTube Data API v3 (mostPopular + personalized subscriptions + infinite pagination)
         return runApiCall(fallbackCacheKey = if (pageToken == null) cacheKey else null) {
             val items = mutableListOf<VideoItem>()
-            var nextToken: String?
 
-            // Legitimate Personalized Home Feed combining user's liked/watched topics + subscriptions + regional trending
             if (personalized && pageToken == null && categoryId == null && authManager.getActiveBearerToken() != null) {
                 runCatching {
                     val subVideos = getSubscriptionVideosFeed().getOrDefault(emptyList()).take(6)
@@ -145,12 +174,10 @@ class YouTubeRepositoryImpl @Inject constructor(
                 maxResults = 20,
                 pageToken = pageToken
             )
-            nextToken = response.nextPageToken
             val mapped = response.items.orEmpty().mapNotNull { it.toDomain() }
             val existingIds = items.mapTo(HashSet()) { it.id }
             items.addAll(mapped.filterNot { it.id in existingIds })
 
-            // Prepend 2 featured direct Media3 4K open streams on first page of "All" so Dual-Engine is immediately accessible
             if (pageToken == null && categoryId == null) {
                 val featuredOpen = enrichWithOfflineFiles(OpenStreamsCatalog.featuredOpenStreams.filter { !it.isShort }.take(2))
                 items.addAll(0, featuredOpen)
@@ -160,18 +187,24 @@ class YouTubeRepositoryImpl @Inject constructor(
             if (pageToken == null && items.isNotEmpty()) {
                 saveFeedCache(cacheKey, items)
             }
-            PagedResult(items = items, nextPageToken = nextToken, fromCache = false)
+            PagedResult(items = items, nextPageToken = response.nextPageToken, fromCache = false)
+        }.recoverCatching {
+            // If API key is invalid or quota exceeded, gracefully keep app working with Official YouTube RSS!
+            val fallbackRss = publicRss.fetchLivePublicFeed(null)
+            val open = enrichWithOfflineFiles(OpenStreamsCatalog.featuredOpenStreams.filter { !it.isShort })
+            val merged = (open.take(2) + fallbackRss).distinctBy { it.id }
+            if (merged.isNotEmpty()) PagedResult(items = merged, nextPageToken = null, fromCache = false)
+            else throw it
         }
     }
 
     override suspend fun getVideoCategories(regionCode: String): Result<List<VideoCategoryItem>> {
-        val base = mutableListOf(
-            VideoCategoryItem(id = "", title = "Tất cả"),
-            VideoCategoryItem(id = CATEGORY_OPEN_MEDIA3, title = "Media3 4K Direct")
-        )
+        val openChip = VideoCategoryItem(id = CATEGORY_OPEN_MEDIA3, title = "Media3 4K Direct")
         if (!hasApiOrOAuth()) {
-            return Result.success(base)
+            val rssCats = publicRss.keylessCategories
+            return Result.success(listOf(rssCats.first(), openChip) + rssCats.drop(1))
         }
+        val base = listOf(VideoCategoryItem(id = "", title = "Tất cả"), openChip)
         return runCatching {
             val resp = api.getVideoCategories(
                 regionCode = regionCode,
@@ -182,7 +215,10 @@ class YouTubeRepositoryImpl @Inject constructor(
                 .take(12)
                 .map { VideoCategoryItem(id = it.id!!, title = it.snippet!!.title!!) }
             base + dynamic
-        }.recover { base }
+        }.recover {
+            val rssCats = publicRss.keylessCategories
+            listOf(rssCats.first(), openChip) + rssCats.drop(1)
+        }
     }
 
     override suspend fun getShortsFeed(
@@ -191,7 +227,15 @@ class YouTubeRepositoryImpl @Inject constructor(
     ): Result<PagedResult<VideoItem>> {
         val cacheKey = "shorts_$regionCode"
         if (!hasApiOrOAuth()) {
-            return Result.success(PagedResult(items = OpenStreamsCatalog.openShorts, nextPageToken = null))
+            return runCatching {
+                val rssAll = publicRss.fetchLivePublicFeed(null)
+                val rssShorts = rssAll.filter { it.isShort }.ifEmpty { rssAll.take(10) }
+                val combined = (OpenStreamsCatalog.openShorts + rssShorts).distinctBy { it.id }
+                if (combined.isNotEmpty()) saveFeedCache(cacheKey, combined)
+                PagedResult(items = combined, nextPageToken = null)
+            }.recover {
+                PagedResult(items = OpenStreamsCatalog.openShorts, nextPageToken = null)
+            }
         }
         return runApiCall(fallbackCacheKey = if (pageToken == null) cacheKey else null) {
             val searchResp = api.search(
@@ -218,6 +262,8 @@ class YouTubeRepositoryImpl @Inject constructor(
                 saveFeedCache(cacheKey, combined)
             }
             PagedResult(items = combined, nextPageToken = searchResp.nextPageToken)
+        }.recover {
+            PagedResult(items = OpenStreamsCatalog.openShorts, nextPageToken = null)
         }
     }
 
@@ -246,21 +292,38 @@ class YouTubeRepositoryImpl @Inject constructor(
             )
         }
 
+        if (!hasApiOrOAuth()) {
+            val oembedVideo = publicRss.fetchVideoByOEmbed(videoId)
+            return if (oembedVideo != null) Result.success(oembedVideo)
+            else Result.failure(ApiCallException("Không thể tải chi tiết video $videoId."))
+        }
+
         return wrapApiCall {
             val resp = api.getVideos(ids = videoId)
             val dto = resp.items?.firstOrNull() ?: error("Không tìm thấy video $videoId")
             dto.toDomain() ?: error("Dữ liệu video không hợp lệ")
+        }.recoverCatching {
+            publicRss.fetchVideoByOEmbed(videoId) ?: throw it
         }
     }
 
     override suspend fun getRelatedVideos(video: VideoItem, regionCode: String): Result<List<VideoItem>> {
-        if (video.sourceType == PlaybackSourceType.DIRECT_MEDIA3 || !hasApiOrOAuth()) {
+        if (video.sourceType == PlaybackSourceType.DIRECT_MEDIA3) {
             return Result.success(
                 enrichWithOfflineFiles(OpenStreamsCatalog.featuredOpenStreams.filter { it.id != video.id })
             )
         }
+        if (!hasApiOrOAuth()) {
+            return runCatching {
+                val sameChannel = if (video.channelId.isNotBlank()) {
+                    publicRss.fetchChannelFeed(video.channelId).filter { it.id != video.id }
+                } else emptyList()
+                val more = publicRss.fetchLivePublicFeed(video.categoryId.takeIf { it.isNotBlank() })
+                    .filter { it.id != video.id }
+                (sameChannel.take(8) + more.take(8)).distinctBy { it.id }
+            }.recover { OpenStreamsCatalog.featuredOpenStreams }
+        }
         return wrapApiCall {
-            // Since relatedToVideoId was retired by YouTube in Aug 2023, query officially using title/tag keywords
             val keywordQuery = (video.tags.take(3) + video.title.split(" ").filter { it.length > 3 }.take(4))
                 .distinct()
                 .joinToString(" ")
@@ -279,6 +342,8 @@ class YouTubeRepositoryImpl @Inject constructor(
 
             if (ids.isEmpty()) emptyList()
             else api.getVideos(ids = ids.joinToString(",")).items.orEmpty().mapNotNull { it.toDomain() }
+        }.recoverCatching {
+            publicRss.fetchLivePublicFeed(null).filter { it.id != video.id }.take(12)
         }
     }
 
@@ -293,28 +358,33 @@ class YouTubeRepositoryImpl @Inject constructor(
             saveSearchQuery(trimmed)
         }
 
-        // Direct HTTPS stream URL or YouTube URL pasted directly into Search!
-        if (trimmed.startsWith("https://", ignoreCase = true)) {
-            val ytId = FormatUtils.extractYouTubeVideoId(trimmed)
-            if (ytId != null && hasApiOrOAuth()) {
-                return getVideoDetails(ytId).map { SearchResultsBundle(videos = listOf(it)) }
+        // Direct YouTube URL or 11-char Video ID pasted into Search (works with OR without API Key via oEmbed!)
+        val directYtId = FormatUtils.extractYouTubeVideoId(trimmed)
+        if (directYtId != null && (trimmed.startsWith("http", true) || trimmed.length == 11)) {
+            val detail = getVideoDetails(directYtId).getOrNull()
+            if (detail != null) {
+                return Result.success(SearchResultsBundle(videos = listOf(detail)))
             }
-            if (trimmed.endsWith(".mpd", true) || trimmed.endsWith(".m3u8", true) || trimmed.endsWith(".mp4", true)) {
-                val directVideo = VideoItem(
-                    id = "direct_${trimmed.hashCode().toUInt()}",
-                    title = trimmed.substringAfterLast('/').ifBlank { "Direct HTTPS Media3 Stream" },
-                    description = "Luồng trực tiếp HTTPS do người dùng mở qua Media3 ExoPlayer: $trimmed",
-                    thumbnailUrl = "",
-                    highResThumbnailUrl = "",
-                    channelId = "custom_https_stream",
-                    channelTitle = "Direct HTTPS Stream",
-                    durationFormatted = "STREAM",
-                    sourceType = PlaybackSourceType.DIRECT_MEDIA3,
-                    directStreamUrl = trimmed,
-                    licenseLabel = "User-Provided Direct HTTPS Stream"
-                )
-                return Result.success(SearchResultsBundle(videos = listOf(directVideo)))
-            }
+        }
+
+        // Direct HTTPS Media3 stream URL (.mpd / .m3u8 / .mp4)
+        if (trimmed.startsWith("https://", ignoreCase = true) &&
+            (trimmed.endsWith(".mpd", true) || trimmed.endsWith(".m3u8", true) || trimmed.endsWith(".mp4", true))
+        ) {
+            val directVideo = VideoItem(
+                id = "direct_${trimmed.hashCode().toUInt()}",
+                title = trimmed.substringAfterLast('/').ifBlank { "Direct HTTPS Media3 Stream" },
+                description = "Luồng trực tiếp HTTPS do người dùng mở qua Media3 ExoPlayer: $trimmed",
+                thumbnailUrl = "",
+                highResThumbnailUrl = "",
+                channelId = "custom_https_stream",
+                channelTitle = "Direct HTTPS Stream",
+                durationFormatted = "STREAM",
+                sourceType = PlaybackSourceType.DIRECT_MEDIA3,
+                directStreamUrl = trimmed,
+                licenseLabel = "User-Provided Direct HTTPS Stream"
+            )
+            return Result.success(SearchResultsBundle(videos = listOf(directVideo)))
         }
 
         val matchingOpen = OpenStreamsCatalog.featuredOpenStreams.filter { item ->
@@ -325,8 +395,42 @@ class YouTubeRepositoryImpl @Inject constructor(
             matchesQuery && matchesShort
         }
 
+        // Keyless live search across Official YouTube RSS Feeds + Open Media3 Streams
         if (!hasApiOrOAuth()) {
-            return Result.success(SearchResultsBundle(videos = enrichWithOfflineFiles(matchingOpen)))
+            return runCatching {
+                val liveRss = publicRss.fetchLivePublicFeed(null)
+                val terms = trimmed.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+                if (filters.type == SearchContentType.CHANNELS) {
+                    val accountKey = activeAccountKey()
+                    val followedIds = followedChannelDao.getFollowedChannels(accountKey).mapTo(HashSet()) { it.channelId }
+                    val matchingChannels = publicRss.defaultChannels.filter { ch ->
+                        terms.all { t ->
+                            ch.title.lowercase().contains(t) ||
+                                ch.handle.lowercase().contains(t) ||
+                                ch.categoryLabel.lowercase().contains(t)
+                        }
+                    }.map { spec ->
+                        ChannelInfo(
+                            id = spec.channelId,
+                            title = spec.title,
+                            description = spec.categoryLabel,
+                            customUrl = spec.handle,
+                            avatarUrl = liveRss.firstOrNull { it.channelId == spec.channelId }?.thumbnailUrl.orEmpty(),
+                            uploadsPlaylistId = "rss:${spec.channelId}",
+                            subscriptionId = if (spec.channelId in followedIds) "local_${spec.channelId}" else null
+                        )
+                    }
+                    SearchResultsBundle(channels = matchingChannels)
+                } else {
+                    val matchedRss = liveRss.filter { v ->
+                        val haystack = "${v.title} ${v.channelTitle} ${v.description}".lowercase()
+                        val matchesTerms = terms.all { it in haystack }
+                        val matchesType = filters.type != SearchContentType.SHORTS || v.isShort
+                        matchesTerms && matchesType
+                    }
+                    SearchResultsBundle(videos = (enrichWithOfflineFiles(matchingOpen) + matchedRss).distinctBy { it.id })
+                }
+            }
         }
 
         return wrapApiCall {
@@ -436,6 +540,7 @@ class YouTubeRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getChannelDetails(channelId: String): Result<ChannelInfo> {
+        val accountKey = activeAccountKey()
         if (channelId == "blender_open_movies" || channelId == "open_shorts_channel") {
             return Result.success(
                 ChannelInfo(
@@ -443,12 +548,23 @@ class YouTubeRepositoryImpl @Inject constructor(
                     title = "Blender Foundation (CC-BY Open Streams)",
                     description = "Kho phim nguồn mở Creative Commons phát trực tiếp trên Android Media3 ExoPlayer.",
                     customUrl = "@BlenderFoundation",
-                    avatarUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/images/BigBuckBunny.jpg",
+                    avatarUrl = "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg",
                     subscriberCount = 1_850_000L,
                     videoCount = OpenStreamsCatalog.featuredOpenStreams.size.toLong()
                 )
             )
         }
+
+        if (!hasApiOrOAuth()) {
+            val rssInfo = publicRss.fetchChannelInfoFromRss(channelId)
+            val isLocalFollowed = followedChannelDao.isFollowed(accountKey, channelId)
+            return if (rssInfo != null) {
+                Result.success(rssInfo.copy(subscriptionId = if (isLocalFollowed) "local_$channelId" else null))
+            } else {
+                Result.failure(ApiCallException("Không thể tải thông tin kênh $channelId."))
+            }
+        }
+
         return wrapApiCall {
             val chDto = api.getChannels(ids = channelId).items?.firstOrNull()
                 ?: error("Không tìm thấy thông tin kênh")
@@ -457,6 +573,8 @@ class YouTubeRepositoryImpl @Inject constructor(
                 subscriptionId = runCatching {
                     api.getSubscriptions(mine = true, forChannelId = channelId).items?.firstOrNull()?.id
                 }.getOrNull()
+            } else if (followedChannelDao.isFollowed(accountKey, channelId)) {
+                subscriptionId = "local_$channelId"
             }
             chDto.toDomain(subscriptionId = subscriptionId) ?: error("Dữ liệu kênh không hợp lệ")
         }
@@ -468,6 +586,10 @@ class YouTubeRepositoryImpl @Inject constructor(
     ): Result<PagedResult<VideoItem>> {
         if (uploadsPlaylistId.isBlank()) {
             return Result.success(PagedResult(OpenStreamsCatalog.featuredOpenStreams))
+        }
+        if (uploadsPlaylistId.startsWith("rss:")) {
+            val cid = uploadsPlaylistId.removePrefix("rss:")
+            return Result.success(PagedResult(publicRss.fetchChannelFeed(cid)))
         }
         return wrapApiCall {
             val plItems = api.getPlaylistItems(playlistId = uploadsPlaylistId, pageToken = pageToken)
@@ -482,95 +604,157 @@ class YouTubeRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getSubscribedChannels(pageToken: String?): Result<PagedResult<ChannelInfo>> {
-        if (authManager.getActiveBearerToken() == null) {
-            return Result.failure(ApiCallException("Vui lòng đăng nhập Google và cấp quyền OAuth YouTube để xem danh sách kênh đã đăng ký."))
-        }
-        return wrapApiCall {
-            // Also sync active account's own YouTube channel metadata opportunistically
-            runCatching {
-                val active = authManager.activeAccountFlow.first()
-                if (active != null && active.channelId == null) {
-                    val mine = api.getChannels(mine = true).items?.firstOrNull()
-                    if (mine != null) {
-                        authManager.updateAccountChannelInfo(
-                            email = active.email,
-                            channelId = mine.id,
-                            handle = mine.snippet?.customUrl,
-                            avatarUrl = mine.snippet?.thumbnails?.bestStandardUrl()
-                        )
-                    }
-                }
-            }
-
-            val subsResp = api.getSubscriptions(mine = true, maxResults = 25, pageToken = pageToken)
-            val subMap = subsResp.items.orEmpty()
-                .mapNotNull { sub ->
-                    val cid = sub.snippet?.resourceId?.channelId ?: return@mapNotNull null
-                    cid to sub
-                }
-                .toMap()
-
-            val fullChannels = if (subMap.isNotEmpty()) {
-                api.getChannels(ids = subMap.keys.joinToString(",")).items.orEmpty()
-                    .mapNotNull { dto -> dto.toDomain(subscriptionId = subMap[dto.id]?.id) }
-            } else emptyList()
-
-            PagedResult(items = fullChannels, nextPageToken = subsResp.nextPageToken)
-        }
-    }
-
-    override suspend fun getSubscriptionVideosFeed(): Result<List<VideoItem>> {
-        if (authManager.getActiveBearerToken() == null) {
-            return Result.failure(ApiCallException("Đăng nhập tài khoản Google để đồng bộ video mới từ các kênh đã đăng ký."))
-        }
-        return wrapApiCall {
-            val channels = getSubscribedChannels().getOrThrow().items.take(8)
-            val videoIds = mutableListOf<String>()
-            for (ch in channels) {
-                if (ch.uploadsPlaylistId.isNotBlank()) {
-                    runCatching {
-                        val recent = api.getPlaylistItems(playlistId = ch.uploadsPlaylistId, maxResults = 3)
-                        recent.items.orEmpty().forEach { item ->
-                            val vid = item.contentDetails?.videoId ?: item.snippet?.resourceId?.videoId
-                            if (!vid.isNullOrBlank()) videoIds.add(vid)
+        // When signed in with Google OAuth, pull real YouTube account subscriptions
+        if (authManager.getActiveBearerToken() != null) {
+            return wrapApiCall {
+                runCatching {
+                    val active = authManager.activeAccountFlow.first()
+                    if (active != null && active.channelId == null) {
+                        val mine = api.getChannels(mine = true).items?.firstOrNull()
+                        if (mine != null) {
+                            authManager.updateAccountChannelInfo(
+                                email = active.email,
+                                channelId = mine.id,
+                                handle = mine.snippet?.customUrl,
+                                avatarUrl = mine.snippet?.thumbnails?.bestStandardUrl()
+                            )
                         }
                     }
                 }
+
+                val subsResp = api.getSubscriptions(mine = true, maxResults = 25, pageToken = pageToken)
+                val subMap = subsResp.items.orEmpty()
+                    .mapNotNull { sub ->
+                        val cid = sub.snippet?.resourceId?.channelId ?: return@mapNotNull null
+                        cid to sub
+                    }
+                    .toMap()
+
+                val fullChannels = if (subMap.isNotEmpty()) {
+                    api.getChannels(ids = subMap.keys.joinToString(",")).items.orEmpty()
+                        .mapNotNull { dto -> dto.toDomain(subscriptionId = subMap[dto.id]?.id) }
+                } else emptyList()
+
+                PagedResult(items = fullChannels, nextPageToken = subsResp.nextPageToken)
             }
-            val distinctIds = videoIds.distinct().take(25)
-            if (distinctIds.isEmpty()) {
-                emptyList()
-            } else {
-                api.getVideos(ids = distinctIds.joinToString(",")).items.orEmpty()
-                    .mapNotNull { it.toDomain() }
+        }
+
+        // Local Subscriptions Mode (works immediately without Google OAuth via Room + Official YouTube RSS)
+        val key = activeAccountKey()
+        var localFollowed = followedChannelDao.getFollowedChannels(key)
+        if (localFollowed.isEmpty()) {
+            // Pre-seed 4 popular public channels so the Subscriptions tab immediately displays live videos
+            val starters = publicRss.defaultChannels.take(4)
+            starters.forEach { spec ->
+                followedChannelDao.upsertChannel(
+                    FollowedChannelEntity(
+                        accountKey = key,
+                        channelId = spec.channelId,
+                        title = spec.title,
+                        avatarUrl = "",
+                        handle = spec.handle
+                    )
+                )
+            }
+            localFollowed = followedChannelDao.getFollowedChannels(key)
+        }
+        val mapped = localFollowed.map { entity ->
+            ChannelInfo(
+                id = entity.channelId,
+                title = entity.title,
+                description = "Đang theo dõi cục bộ trên thiết bị",
+                customUrl = entity.handle,
+                avatarUrl = entity.avatarUrl,
+                uploadsPlaylistId = "rss:${entity.channelId}",
+                subscriptionId = "local_${entity.channelId}"
+            )
+        }
+        return Result.success(PagedResult(items = mapped))
+    }
+
+    override suspend fun getSubscriptionVideosFeed(): Result<List<VideoItem>> {
+        if (authManager.getActiveBearerToken() != null) {
+            return wrapApiCall {
+                val channels = getSubscribedChannels().getOrThrow().items.take(8)
+                val videoIds = mutableListOf<String>()
+                for (ch in channels) {
+                    if (ch.uploadsPlaylistId.isNotBlank() && !ch.uploadsPlaylistId.startsWith("rss:")) {
+                        runCatching {
+                            val recent = api.getPlaylistItems(playlistId = ch.uploadsPlaylistId, maxResults = 3)
+                            recent.items.orEmpty().forEach { item ->
+                                val vid = item.contentDetails?.videoId ?: item.snippet?.resourceId?.videoId
+                                if (!vid.isNullOrBlank()) videoIds.add(vid)
+                            }
+                        }
+                    }
+                }
+                val distinctIds = videoIds.distinct().take(25)
+                if (distinctIds.isEmpty()) {
+                    emptyList()
+                } else {
+                    api.getVideos(ids = distinctIds.joinToString(",")).items.orEmpty()
+                        .mapNotNull { it.toDomain() }
+                        .sortedByDescending { it.publishedAt }
+                }
+            }
+        }
+
+        // Local Subscriptions Live RSS Feed
+        return runCatching {
+            val followed = getSubscribedChannels().getOrNull()?.items.orEmpty().take(8)
+            coroutineScope {
+                followed.map { ch ->
+                    async { publicRss.fetchChannelFeed(ch.id).take(5) }
+                }.awaitAll()
+                    .flatten()
+                    .distinctBy { it.id }
                     .sortedByDescending { it.publishedAt }
             }
         }
     }
 
     override suspend fun toggleSubscription(channel: ChannelInfo): Result<ChannelInfo> {
-        if (authManager.getActiveBearerToken() == null) {
-            return Result.failure(ApiCallException("Vui lòng đăng nhập Google với quyền OAuth YouTube để đăng ký kênh."))
-        }
-        return wrapApiCall {
-            if (channel.isSubscribed && !channel.subscriptionId.isNullOrBlank()) {
-                api.unsubscribeChannel(channel.subscriptionId)
-                channel.copy(
-                    subscriptionId = null,
-                    subscriberCount = (channel.subscriberCount - 1).coerceAtLeast(0)
-                )
-            } else {
-                val created = api.subscribeChannel(
-                    request = SubscriptionInsertRequest(
-                        snippet = SubscriptionInsertSnippet(
-                            resourceId = ResourceIdDto(kind = "youtube#channel", channelId = channel.id)
+        if (authManager.getActiveBearerToken() != null) {
+            return wrapApiCall {
+                if (channel.isSubscribed && !channel.subscriptionId.isNullOrBlank() && !channel.subscriptionId.startsWith("local_")) {
+                    api.unsubscribeChannel(channel.subscriptionId)
+                    channel.copy(
+                        subscriptionId = null,
+                        subscriberCount = (channel.subscriberCount - 1).coerceAtLeast(0)
+                    )
+                } else {
+                    val created = api.subscribeChannel(
+                        request = SubscriptionInsertRequest(
+                            snippet = SubscriptionInsertSnippet(
+                                resourceId = ResourceIdDto(kind = "youtube#channel", channelId = channel.id)
+                            )
                         )
                     )
+                    channel.copy(
+                        subscriptionId = created.id,
+                        subscriberCount = channel.subscriberCount + 1
+                    )
+                }
+            }
+        }
+
+        // Local follow/unfollow fallback when not signed into Google OAuth yet
+        val key = activeAccountKey()
+        return runCatching {
+            if (channel.isSubscribed) {
+                followedChannelDao.unfollowChannel(key, channel.id)
+                channel.copy(subscriptionId = null)
+            } else {
+                followedChannelDao.upsertChannel(
+                    FollowedChannelEntity(
+                        accountKey = key,
+                        channelId = channel.id,
+                        title = channel.title,
+                        avatarUrl = channel.avatarUrl,
+                        handle = channel.customUrl
+                    )
                 )
-                channel.copy(
-                    subscriptionId = created.id,
-                    subscriberCount = channel.subscriberCount + 1
-                )
+                channel.copy(subscriptionId = "local_${channel.id}")
             }
         }
     }
@@ -594,7 +778,7 @@ class YouTubeRepositoryImpl @Inject constructor(
             return Result.failure(ApiCallException("Đây là luồng mở Creative Commons trực tiếp (không phải ID video YouTube), không gọi endpoint videos.rate của YouTube."))
         }
         if (authManager.getActiveBearerToken() == null) {
-            return Result.failure(ApiCallException("Vui lòng đăng nhập tài khoản Google (OAuth 2.0) để Like / Dislike video."))
+            return Result.failure(ApiCallException("Vui lòng đăng nhập tài khoản Google (OAuth 2.0) trong Cài đặt để Like / Dislike video YouTube."))
         }
         return wrapApiCall {
             val resp = api.rateVideo(videoId = videoId, rating = rating.apiValue)
@@ -785,11 +969,6 @@ class YouTubeRepositoryImpl @Inject constructor(
         }
     }
 
-    /**
-     * Since YouTube Data API v3 blocks 3P OAuth apps from reading/writing the system `WL` playlist,
-     * this legally syncs the user's Watch Later queue to a private playlist `"Watch Later (YT Mobile)"`
-     * on their YouTube account across devices!
-     */
     override suspend fun syncWatchLaterToYouTubePlaylist(): Result<String> {
         if (authManager.getActiveBearerToken() == null) {
             return Result.failure(ApiCallException("Cần đăng nhập Google OAuth để đồng bộ danh sách Xem sau lên tài khoản YouTube."))

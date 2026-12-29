@@ -433,14 +433,16 @@ private fun ShortVerticalPage(
             }
         }
 
-        // Tap anywhere to pause / resume
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(video.id) {
-                    detectTapGestures(onTap = { isPausedByTap = !isPausedByTap })
-                }
-        )
+        // Tap anywhere to pause / resume for Media3 direct shorts (keep YouTube IFrame directly tappable)
+        if (video.sourceType == PlaybackSourceType.DIRECT_MEDIA3) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(video.id) {
+                        detectTapGestures(onTap = { isPausedByTap = !isPausedByTap })
+                    }
+            )
+        }
 
         if (isPausedByTap) {
             Icon(

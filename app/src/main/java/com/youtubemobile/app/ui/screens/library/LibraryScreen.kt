@@ -235,7 +235,7 @@ fun LibraryScreen(
                 contentPadding = PaddingValues(bottom = 96.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                // Account Profile & Multi-Account Switcher Card
+                // Account Profile & Multi-Account Switcher Card (clean 2-row layout, zero narrow text wrapping)
                 item(key = "lib_account_card") {
                     Card(
                         modifier = Modifier
@@ -245,69 +245,81 @@ fun LibraryScreen(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         )
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (account != null && account!!.avatarUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = account!!.avatarUrl,
-                                    contentDescription = account!!.displayName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clip(CircleShape)
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Default.AccountCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(52.dp)
-                                )
-                            }
-
-                            Spacer(Modifier.width(12.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = account?.displayName ?: "Khách (Chưa đăng nhập)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = account?.email ?: "Đăng nhập Google để đồng bộ YouTube",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (account != null) {
-                                    Text(
-                                        text = if (account!!.hasYouTubeScope) "OAuth YouTube: Đã cấp quyền" else "OAuth YouTube: Chưa cấp quyền",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (account!!.hasYouTubeScope) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.error
-                                        }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (account != null && account!!.avatarUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = account!!.avatarUrl,
+                                        contentDescription = account!!.displayName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(CircleShape)
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Default.AccountCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(52.dp)
                                     )
                                 }
-                            }
 
-                            AssistChip(
-                                onClick = onOpenAccountSettings,
-                                leadingIcon = {
-                                    Icon(Icons.Default.SwitchAccount, contentDescription = null, modifier = Modifier.size(18.dp))
-                                },
-                                label = {
+                                Spacer(Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        stringResource(
-                                            if (account == null) R.string.action_sign_in else R.string.action_switch_account
+                                        text = account?.displayName ?: "Khách (Chưa đăng nhập)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = account?.email ?: "Đăng nhập Google để đồng bộ YouTube",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (account != null) {
+                                        Text(
+                                            text = if (account!!.hasYouTubeScope) "OAuth YouTube: Đã cấp quyền" else "OAuth YouTube: Chưa cấp quyền",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (account!!.hasYouTubeScope) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.error
+                                            }
                                         )
-                                    )
+                                    }
                                 }
-                            )
+                            }
+
+                            Button(
+                                onClick = onOpenAccountSettings,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    Icons.Default.SwitchAccount,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    stringResource(
+                                        if (account == null) R.string.action_sign_in else R.string.action_switch_account
+                                    )
+                                )
+                            }
                         }
                     }
                 }

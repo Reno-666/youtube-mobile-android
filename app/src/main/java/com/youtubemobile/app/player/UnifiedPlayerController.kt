@@ -392,6 +392,7 @@ class UnifiedPlayerController @Inject constructor(
             5 -> "Lỗi trình phát HTML5 / kết nối mạng không ổn định."
             100 -> "Video này đã bị gỡ bỏ hoặc đặt ở chế độ riêng tư."
             101, 150 -> "Chủ sở hữu kênh đã chặn phát nhúng (Embed) cho video này theo cài đặt bản quyền YouTube."
+            153 -> "Trình phát YouTube báo lỗi xác thực Referer (Mã 153). Hãy bấm Thử lại hoặc mở bằng ứng dụng YouTube."
             else -> "Lỗi phát YouTube IFrame (Mã $errorCode)."
         }
         _state.update { it.copy(isBuffering = false, isPlaying = false, playerErrorMessage = msg) }
